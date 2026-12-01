@@ -1,4 +1,5 @@
     let stompClient = null;
+    let reconnectTimeout = null;
     let connected = false;
     let currentUser = null;
     let activeRecipientId = null;
@@ -405,6 +406,10 @@
     function showOtpView() { switchAuthView('otpView'); }
 
     function switchAuthView(viewId) {
+        if (viewId !== 'otpView' && resendTimer) {
+            clearInterval(resendTimer);
+            resendTimer = null;
+        }
         ['loginView', 'signupView', 'otpView'].forEach(id => {
             document.getElementById(id).style.display = id === viewId ? 'block' : 'none';
         });
@@ -586,7 +591,7 @@
         .then(res => res.json())
         .then(data => {
             if (data.code === 200) {
-                if (resendTimer) clearInterval(resendTimer);
+                if (resendTimer) { clearInterval(resendTimer); resendTimer = null; }
                 showLoginView();
                 if (pendingUsername) document.getElementById('username').value = pendingUsername;
                 document.getElementById('password').value = '';
@@ -628,6 +633,7 @@
         const tick = () => {
             if (seconds <= 0) {
                 clearInterval(resendTimer);
+                resendTimer = null;
                 btn.disabled = false;
                 btn.textContent = 'Resend code';
                 return;
@@ -696,9 +702,9 @@
                 body: JSON.stringify({ refreshToken })
             }).catch(() => { /* ignore — logging out locally regardless */ });
         }
-        if (stompClient) {
-            stompClient.disconnect();
-        }
+        disconnectStomp();
+        clearFileSelection();
+        if (isTypingTimeout) { clearTimeout(isTypingTimeout); isTypingTimeout = null; }
         localStorage.removeItem('chat_user');
         currentUser = null;
         activeRecipientId = null;
@@ -740,9 +746,9 @@
     // Clear the session and bounce to login, showing a dialog
     function forceLogout({ title = 'Session expired', message = 'Your session has expired. Please sign in again.' } = {}) {
         if (!currentUser) return; // already handled
-        if (stompClient) {
-            try { stompClient.disconnect(); } catch (e) { /* ignore */ }
-        }
+        disconnectStomp();
+        clearFileSelection();
+        if (isTypingTimeout) { clearTimeout(isTypingTimeout); isTypingTimeout = null; }
         localStorage.removeItem('chat_user');
         currentUser = null;
         activeRecipientId = null;
@@ -1298,10 +1304,22 @@
         sendButton.disabled = !canSend;
     }
 
+    function disconnectStomp() {
+        if (reconnectTimeout) {
+            clearTimeout(reconnectTimeout);
+            reconnectTimeout = null;
+        }
+        if (stompClient !== null) {
+            const client = stompClient;
+            stompClient = null;
+            try { client.disconnect(); } catch (e) { /* ignore */ }
+        }
+    }
+
     // Connect to WebSocket
     function connect() {
         if (!currentUser) return;
-        if (stompClient !== null) stompClient.disconnect();
+        disconnectStomp();
 
         const socket = new SockJS('/ws');
         stompClient = Stomp.over(socket);
@@ -1366,7 +1384,12 @@
         }, function(error) {
             console.error('Connection error:', error);
             updateConnectionStatus(false);
-            if (currentUser) setTimeout(connect, 5000);
+            if (currentUser && !reconnectTimeout) {
+                reconnectTimeout = setTimeout(() => {
+                    reconnectTimeout = null;
+                    connect();
+                }, 5000);
+            }
         });
     }
 
@@ -1670,10 +1693,19 @@
         renderFilePreviews();
     }
 
+    function revokeFilePreviewUrls() {
+        filePreviewContainer.querySelectorAll('img').forEach(img => {
+            if (img.src && img.src.startsWith('blob:')) {
+                URL.revokeObjectURL(img.src);
+            }
+        });
+    }
+
     // Render previews from the current selectedFiles array (decoupled from the input)
     function renderFilePreviews() {
         fileCount.textContent = selectedFiles.length;
         fileCount.style.display = selectedFiles.length > 0 ? 'flex' : 'none';
+        revokeFilePreviewUrls();
         filePreviewContainer.innerHTML = '';
 
         selectedFiles.forEach((file, index) => {
@@ -1716,6 +1748,7 @@
         selectedFiles = [];
         fileCount.textContent = '0';
         fileCount.style.display = 'none';
+        revokeFilePreviewUrls();
         filePreviewContainer.innerHTML = '';
         filePreviewContainer.style.display = 'none';
         updateSendButtonState();

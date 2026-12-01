@@ -25,6 +25,10 @@ import static com.example.websocket_demo.enumeration.ResponseMessage.FAILED_TO_F
 @AllArgsConstructor
 public class BaseClientImpl implements BaseClient {
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
 
     private final MessageService messageService;
 
@@ -32,18 +36,13 @@ public class BaseClientImpl implements BaseClient {
     public Map<String, String> fetchPhoneCodes() throws Exception {
         String url = "https://country.io/phone.json";
 
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .timeout(Duration.ofSeconds(10))
                 .GET()
                 .build();
 
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
 
         log.info("Response from {}: {}", url, response.body().trim());
 
